@@ -99,6 +99,9 @@ P0 只约束**新写的代码**，老代码不返工（P0 第 10 条就是这么
 
 ## 接入第二台电脑
 
+> **新机器上如果有 AI Agent，把 [`BOOTSTRAP.md`](BOOTSTRAP.md) 整份交给它执行即可**——
+> 里面是给 agent 的分步指令（环境检查 → clone → 分发 → 验收 → 自证），下面这套是人工版，内容一致。
+
 仓库地址：**https://github.com/xiangbiaoqiao/agent-rules**（公开库，clone 无需认证）
 
 前提：装好 **Python 3** 和 **Git**（`python --version` / `git --version` 能出版本号）。
