@@ -76,6 +76,19 @@ AI 写代码最容易犯的错不是写错逻辑，是**写出一个和项目格
 | 三层 DTO 转换 | `Entity → PO → DTO → VO` 只是字段搬运，没有语义差异就砍掉 |
 | 万能基类 | `BaseController<T, Q, V>` 省下的样板代码，抵不过理解成本 |
 
+### 过度架构：一条 insert 穿过六层
+
+反方向也要防。需求只是「插一条记录」，却造出：
+
+```
+Controller → FarmService(接口) → FarmServiceImpl → FarmManager
+           → FarmSaveHandler → FarmBeanFactory
+```
+
+5 个类、6 次跳转，只为执行一行 `mapper.insert(entity)`。这不是架构，是把一句 `if` 拆成了分布式。
+
+判据：**随便挑一层删掉，功能是否不变？** 不变 → 那一层就是装饰，删掉。这条对「看起来很高级」的代码尤其要跑一遍。
+
 ### 方法长度
 
 - 单方法 **≤ 80 行**，校验 / 主逻辑 / 清理 三段分层。

@@ -98,6 +98,12 @@ TARGETS = [
         ),
     },
     {
+        "name": "Trae · 技能",
+        "path": HOME / ".trae-cn" / "skills" / "coding-standard" / "SKILL.md",
+        "kind": "copy",
+        "source": RULE_DIR / "templates" / "trae-coding-standard-SKILL.md",
+    },
+    {
         "name": "WorkBuddy",
         "path": HOME / ".workbuddy" / "skills" / "coding-standard" / "SKILL.md",
         "kind": "copy",

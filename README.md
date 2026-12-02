@@ -186,5 +186,6 @@ git add -A && git commit -m "更新规则：xxx" && git push
 
 | 日期 | 内容 |
 |---|---|
+| 2026-11-27 | Lombok 注解改为按需组合：默认 `@Data + @Builder`，`@NoArgsConstructor` / `@AllArgsConstructor` 只在需要 `new` / 反序列化 / MyBatis 实例化时加，且必须成对（Entity、`@RequestBody` 固定全加）；改 `CODING.md` §2-24①、`references/java-backend.md` §7、模板与工作区 `AGENTS.md` / `.trae` 技能清单 |
 | 2026-11-09 | 加 git 版本管理（`.gitignore` / `.gitattributes`，统一 LF）；修掉 `sync.py` 与 SKILL.md 里写死的 `C:\Users\27188` 路径；WorkBuddy 技能纳入 `kind=copy` 分发；`CANON` 改为按脚本位置定位；补「接入第二台电脑」章节；**仓库定为公开库**（曾切私有实测认证流程，README 保留 gh / PAT 两种方式备查） |
 

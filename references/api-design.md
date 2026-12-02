@@ -16,7 +16,7 @@
 | 项 | 项目实际 | 说明 |
 |---|---|---|
 | 路径前缀 | `/je/<模块名>` | 如 `/je/accountingperiod` |
-| 控制器注解 | `@Controller` + `@ResponseBody` | **不是** `@RestController`，跟随现状 |
+| 控制器注解 | 存量是 `@Controller` + `@ResponseBody`；**新写一律 `@RestController`**（用户拍板，覆盖现状） | 老代码不返工 |
 | 基类 | `extends AbstractPlatformController` | 平台提供了取参、分页等能力，先看它有什么 |
 | 返回体 | `BaseRespResult<T>`（`com.je.core.result`） | 平台统一定义，**不要自己造包装类** |
 | 前端调用 | `JE.fetch`（`src/app/helper/httpUtil.js`） | 不要新引 axios 实例 |
@@ -61,7 +61,8 @@ public BaseRespResult list(HttpServletRequest request) {
 
 ## 3. 参数：入参必须有类型
 
-- 入参超过 2 个 → **建 DTO**，不要一长串 `@RequestParam`
+- **入参 ≥2 个 → 一律建带后缀的类型**，不堆一长串 `@RequestParam`。单个标量参数可保留 `@PathVariable` / `@RequestParam`
+- 后缀按项目实际来：本项目主流是 `DTO`，查询条件用 `XxxQueryDTO`（对照现有 `BoarRankQueryDTO`），出参用 `VO`。**`JO` / `DO` / `BO` 在项目中零使用，不要引入**
 - 参数校验用 `@Valid` + JSR-303 注解（`@NotNull` / `@NotBlank` / `@Size`），在 Controller 入口拦住
 - **禁止用 `Map<String, Object>` 接参**（P0 第 4 节）
 

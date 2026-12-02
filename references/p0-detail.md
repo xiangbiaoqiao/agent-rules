@@ -106,41 +106,163 @@
 - 平台自带 `com.je.core.util.StringUtil`、`O2S` 等，别在业务里重写 `isEmpty` / 类型转换
 - 判据：**要写的方法在 hutool / Commons 里有同名实现 → 用现成的**；只有带业务语义的（本项目特有口径）才进 `XxxUtil`
 - 其他语言同理：Python 用 `pathlib` / `itertools` / `collections`，JS 用原生 `Array.prototype.*` 或项目已装的 lodash；禁止手写 `isBlank` / `deepClone` / `formatDate`
+- **常量 / 空值也优先用现成的**（2026-11-17 强化）：JDK、框架、工具类已有的常量直接引用，不手写等值字面量——
+  - `StrUtil.EMPTY` 不写 `""`；`StringUtil.EMPTY_JSON_ARRAY` 不写 `"[]"`
+  - 只读空集合用 `Collections.emptyList()` / `Collections.emptyMap()`；需要修改时仍用 `new ArrayList<>()` / `new HashMap<>()`
+  - 判据：这个字面量是不是某个库已经定义过、将来可能改的值？是 → 引用常量，别复制一份
 - 自造 util 必须写 Javadoc 说明**为什么标准库和第三方都不满足**
 
 **判空 / 兜底一律用工具，不写裸比较**（Java）：
 
 | 类型 | 用这个 | 不要写 |
 |---|---|---|
-| 集合 / Map | `CollUtil.isEmpty` / `isNotEmpty` / `emptyIfNull` | `list == null \|\| list.isEmpty()`、`list == null ? emptyList() : list` |
+| 集合 | `CollUtil.isEmpty` / `isNotEmpty` / `emptyIfNull` | `list == null \|\| list.isEmpty()`、`list == null ? emptyList() : list` |
+| Map | `MapUtil.isEmpty` / `isNotEmpty` / `emptyIfNull` | `map == null \|\| map.isEmpty()` |
 | 字符串 | `StrUtil.isBlank` / `isNotBlank` / `emptyToDefault` | `str == null \|\| str.trim().isEmpty()` |
 | 包装类 / 任意对象 | `ObjectUtil.isNull` / `isNotNull` / `defaultIfNull` | `obj == null ? a : b` |
 | 数字取值 | `NumberUtil.parseInt` / `toInt` / `round` | 手写 `Integer.parseInt` + try-catch |
 | 对象 → long/double 带兜底 | `Convert.toLong(obj, 0L)` | 手写 instanceof + parse + catch |
 
 - **2026-11-06 强化（用户显式要求）**：判空用工具**没有卫语句例外**——`if (obj == null) return;` 也要写成 `if (ObjectUtil.isNull(obj)) return;`。查所有裸 `== null` / `!= null` 都算违规（唯一豁免：`instanceof` 类型判断、协议 JSON key）
+- **2026-11-18 按类型选专用工具（用户点名）**：`ObjectUtil.isEmpty(x)` 虽然对集合 / 字符串也能用（内部就是转发给 `StrUtil` / `CollUtil`），但只有**类型不确定**时才该用它——它只认 CharSequence / Map / Iterable / Iterator / 数组，其余类型**恒返回 false**，类型改错时编译照过、判断静默失效。明确是集合就写 `CollUtil.isEmpty`，是 Map 就写 `MapUtil.isEmpty`，是字符串就写 `StrUtil.isEmpty`（与 `ObjectUtil.isEmpty(CharSequence)` 语义等价，已实测）
 - 例外：**数值格式解析失败的预期分支**可以静默降级，但 catch 里必须带注释说明为什么
 - 其他语言对应写法：Python `if not lst` / `value or default`；JS/TS `??` / `?.` / `Array.isArray(x) && x.length`（或 lodash `isEmpty`）
 
-### 14. 现代 API 优先，但不为准而牺牲可读性
-- Java 8+：`stream().filter/map/max/min/sum/count/groupingBy`、`Optional`、`removeIf`、`computeIfAbsent` / `computeIfPresent`、`Map.merge`
-- **必须同时满足两个前提**：可读性不下降 + lambda 内无副作用
+### 14. 现代 API 优先，该用就用
+
+- Java 8+：`stream().filter/map/max/min/sum/count/groupingBy`、`forEach`、`Optional`、`removeIf`、`computeIfAbsent` / `computeIfPresent`、`Map.merge`、`Collectors.joining`
+- **唯一前提：可读性不下降。** 不要为了「纯函数」教条把简单循环拆成多层 stream，也不要因为怕副作用退回手写 for
+- lambda 里允许写**本方法内新建的局部容器**：`list::add`、`map::put`、顺序流的 `StringBuilder::append`（容器不逃逸，比 for 短且一眼看得完）
+- lambda 里禁止：改成员变量 / 单例 / 共享缓存；查库、发 RPC、做重 IO；并行流里写非线程安全容器
 
 ```java
 ✅ rowList.stream().filter(r -> r.getLoginCount() > 0)
         .max(Comparator.comparingInt(LoginLogSummaryRow::getLoginCount)).orElse(null);
-❌ list.forEach(r -> resultList.add(r));        // lambda 里有副作用，改 for
-❌ 3 行 for 硬拆成 3 层 stream 链               // 可读性下降
+✅ orderList.forEach(order -> idList.add(order.getId()));   // idList 是本方法新建的
+✅ sectionList.stream().map(...).filter(...).collect(Collectors.joining("\n"));
+❌ 3 行 for 硬拆成 3 层 stream 链                            // 可读性下降
+❌ list.parallelStream().forEach(x -> resultList.add(x));     // 并行写非线程安全容器
 ```
+
+**代码基准（2026-11-17，用户点名认可）**——声明式、无多余可变状态：
+
+```java
+// 报告章节 → 主系统位置：兜底 → 去 null → 归一化 → 只认权威表 → 拼行 → 无分隔拼接
+public static String buildLocationBlock(List<ReportTemplateSection> sectionList) {
+    String sectionLineText = CollUtil.emptyIfNull(sectionList).stream()
+            .filter(ObjectUtil::isNotNull)
+            .map(section -> StrUtil.trimToEmpty(section.getTitle()))
+            .filter(SECTION_MENU_PATH_MAP::containsKey)
+            .map(sectionTitle -> "- " + sectionTitle + "：" + SECTION_MENU_PATH_MAP.get(sectionTitle) + "\n")
+            .collect(Collectors.joining());
+    return sectionLineText + "- PSY：" + PSY_MENU_PATH + "\n";
+}
+```
+
+- 一眼看完：没有 for、没有可变 `StringBuilder`、没有跨行暂存变量
+- 每一步一个语义：兜住 null → 去掉 null 元素 → 归一化 → 只认目录里的章节 → 拼成行
+- **扩展点只有 `SECTION_MENU_PATH_MAP`**：加一个章节 = 加一行 map，方法不动
+- 防御在链上完成，主流程不写 `if/continue`
+- 坑：`Collectors.joining(分隔符, 前缀, 后缀)` 空流时会留下前后缀，这里用「每行自带 `\n` + 无分隔拼接」避免空行
+- 自查：写完问自己「这段能不能一眼看完？有没有可变中间变量 / 临时 `StringBuilder` / 跨行暂存可以消掉？」
+
+**可空值兜底：优先 `Optional.orElseGet`（2026-11-18 用户点名要求）**
+
+判据只有一句：**「有值就取它，没值再算一个」→ Optional；「不满足就退出」→ 卫语句。**
+
+```java
+✅ 有值取它、否则惰性兜底
+    return Optional.ofNullable(questionFocus)
+            .orElseGet(() -> resolveByOps(opsArray, previousState));
+
+❌ 同一语义写成三目：变量名重复两次，读者要自己判断「哪个是首选、哪个是兜底」
+    return ObjectUtil.isNotNull(questionFocus) ? questionFocus : resolveByOps(opsArray, previousState);
+
+✅ 从「可能为 null 的对象」取字段：一次 map 顶掉整串三目
+    String requestModel = Optional.ofNullable(request).map(AiChatRequest::getModel).orElse(null);
+
+❌ 同一个字段名写两遍，还顺带复制了一次判空
+    String requestModel = request == null ? null : request.getModel();
+
+✅ 集合 size 兜底用工具，不写三目
+    log.info("sections={}", CollUtil.size(template.getSectionList()));
+
+❌ 三目版
+    template.getSectionList() == null ? 0 : template.getSectionList().size();
+
+✅ 纯卫语句仍用工具判空，不为了「统一」硬套 Optional
+    if (ObjectUtil.isNull(order)) return null;
+```
+
+- 兜底**需要计算**（查库 / 拼串 / 建对象）用 `orElseGet`，别用 `orElse` 白算一遍；兜底已是算好的常量或变量时 `orElse(x)` 即可
+- 兜底表达式允许返回 null（如 `resolveByOps` 三者都没有时返回 null），这是调用方契约的一部分，写进 Javadoc
+- **不给字段 / 参数 / 局部变量套 Optional**：字段套 Optional 不可序列化、参数套 Optional 逼调用方包装；只在「返回值要交给链式处理」时用
+- **禁止裸 `get()`**：用 `orElse` / `orElseGet` / `orElseThrow` / `map` / `ifPresent`，裸 `get()` 等于把 NPE 换个名字
+- 不值得套 Optional 的场景：纯卫语句、需要 return void 的分支、给参数/字段设默认值（直接 `ObjectUtil.defaultIfNull` / `StrUtil.blankToDefault`）
 
 - 其他语言同理：Python 用推导式 / 生成器表达式，JS 用 `map` / `filter` / `reduce`，判定标准一样
 
-### 15. 并发按场景用，不是按"高级"用
-- **该用**：多个相互独立的 IO 明显串行拖慢接口（>500ms，且有实测数据）、批量任务、确有共享可变缓存
-- **工具**：`CompletableFuture` + **自定义线程池**（禁止裸用 `ForkJoinPool.commonPool`）、`ConcurrentHashMap` / `AtomicXxx`、读写锁只保护真正共享的可变状态
-- **不该用**：Spring 单例但无共享可变状态、几次轻量查询（<100ms）、只为让代码"看起来高级"
+### 15. 默认按高并发写，并行按实测用
+
+**先保证并发安全，再谈并行。** 接口不知道会被多少请求同时打进来，默认假设是「很多」：
+
+- **单例 Bean 不持请求级可变状态**：`@Service` / `@Component` 的字段只能是配置、无状态依赖、线程安全容器；请求数据走参数 / 方法内局部变量 / 上下文对象
+- **静态集合初始化后不可变**：`Collections.unmodifiableMap(...)`、`Collections.emptyList()`；运行期只读
+- **缓存三件套**：有上界（LRU / `MAX_ENTRIES`）、有 TTL、线程安全（`ConcurrentHashMap` / `volatile`）；全局缓存过期要防击穿——一个线程 `tryLock` 回源，其余线程用旧值：
+
+```java
+if (!refreshLock.tryLock()) {
+    return StrUtil.emptyIfNull(cached);       // 可选增强，不能把请求线程堆在锁上
+}
+try {
+    if (isCacheFresh(cached, cachedAt)) {     // 双检：等锁期间别人可能已刷完
+        return cached;
+    }
+    return loadFromRemote();
+} finally {
+    refreshLock.unlock();
+}
+```
+
+- **共享可变状态最小化**：计数器用 `AtomicXxx` / `LongAdder`；锁只保护真正共享的状态，临界区里不做 IO
+- **池化资源复用**：`HttpClient` / 线程池 / 连接池禁止每次请求 `new`
+- **请求路径的性能红线**：禁止 N+1 查询、全表扫描、同一份数据重复解析；分页 / 限流 / 超时显式写出来
+
+**并行是优化手段，不是默认姿势**：
+
+- 该用：多个相互独立的 IO 明显串行拖慢接口（>500ms，且有实测数据）、批量任务、确有共享可变缓存
+- 工具：`CompletableFuture` + **自定义线程池**（禁止裸用 `ForkJoinPool.commonPool`）、`ConcurrentHashMap` / `AtomicXxx`、读写锁只保护真正共享的可变状态
+- 不该用：Spring 单例但无共享可变状态、几次轻量查询（<100ms）、只为让代码"看起来高级"
 - ⚠️ **本项目硬约束**：MyBatis `SqlSession` 与 Spring 事务都绑在 ThreadLocal 上，异步线程里直接复用会**脱离事务上下文**；要异步操作数据库必须重新取连接或显式传递上下文
 - 判定话术：说不出"省了多少毫秒 / 解决了哪个竞态"，就不加锁、不加异步
+
+**JUC 优先：先查表，别手写**
+
+| 场景 | 优先用 | 别用 / 注意 |
+|---|---|---|
+| 线程池 | `ThreadPoolExecutor`（有界队列 + 命名 `ThreadFactory` + 明确拒绝策略）；Spring 项目可直接 `ThreadPoolTaskExecutor` | `Executors.newFixedThreadPool` / `newCachedThreadPool`（无界队列 / 无上限线程，流量一大就 OOM）；每次请求 `new` |
+| 定时 / 延迟 | `ScheduledExecutorService` | `Timer`（单线程、一个异常就整体死掉）、`Thread.sleep` 轮询 |
+| 异步编排 | `CompletableFuture`（`allOf` / `anyOf` + `exceptionally` / `handle`），**显式传自定义线程池** | 默认落到 `ForkJoinPool.commonPool`；无超时的 `get()` |
+| 并发容器 | `ConcurrentHashMap`、`CopyOnWriteArrayList`（读多写极少）、`ConcurrentLinkedQueue`、**有界** `BlockingQueue` | 共享 `HashMap` 写、`Collections.synchronizedMap`（全表锁）、无界 `LinkedBlockingQueue` |
+| 计数 / 状态 | `AtomicInteger/Long/Reference`；高竞争累加用 `LongAdder`；防 ABA 用 `AtomicStampedReference` | `volatile` 只保证可见性，`count++` 仍不安全；多个变量的一致性靠锁 |
+| 一次性等待 | `CountDownLatch` | 用 `Thread.join()` 拼流程 |
+| 分阶段汇聚 | `CyclicBarrier` / `Phaser` | 手写计数器 + `wait/notify` |
+| 限流 / 资源池 | `Semaphore`（`tryAcquire(timeout)`） | 手写信号量 |
+| 显式锁 | `ReentrantLock`（`tryLock(timeout)` + `finally unlock`）；读多写少 `ReentrantReadWriteLock` / `StampedLock`（注意不可重入） | 锁 `String` / 公开对象；嵌套锁；漏 `unlock` |
+| 等待 / 通知 | `Condition` / `BlockingQueue` | `wait/notify`（必须配 `synchronized`，易漏信号） |
+| 时间 / 随机 | `DateTimeFormatter`（不可变）、`ThreadLocalRandom` | 共享 `SimpleDateFormat`、共享 `Random` |
+| 超时 | `TimeUnit.SECONDS` + 带超时的 API | 裸毫秒数字、无超时阻塞 |
+
+**JUC 使用红线**
+
+- 线程池必须**有界**（队列容量 + 最大线程数）、线程**命名**（`xxx-pool-%d`，日志能定位）、拒绝策略明确（`CallerRunsPolicy` 或降级），Spring Bean 关闭时 `shutdown`。
+- 锁 / 临界区里**不做 IO、RPC、查库**，不调用外部回调。
+- `CompletableFuture.get()` 必须带超时；`parallelStream()` 在请求路径慎用（默认吃 `commonPool`）。
+- `ConcurrentHashMap.computeIfAbsent` 里不做重 IO、不递归改同一个 map；`size()` 只是估算。
+- `CopyOnWriteArrayList` 写多会频繁复制，只适合读多写极少。
+- `ThreadLocal` 用完必须 `remove()`（线程池复用会串数据 / 内存泄漏）；切线程会丢 MDC、SecurityContext 与事务上下文。
+- 原子类只保证单个变量；多个变量要一起变，用不可变对象或锁。
+- 说不出「省了多少毫秒 / 解决了哪个竞态」，就不加锁、不加异步、不上线程池。
 
 ### 16. 字段一律包装类；方法内按场景选包装类或基本类型
 - **类的字段（属性）一律用包装类**：Entity / DTO / VO / BO 全部如此，哪怕它"看起来不可能为空"（自增主键、计数、状态码）。类实例经常是 ORM / JSON 反序列化出来的半成品，基本类型会被**静默填成 0**，脏数据就这样混进业务
@@ -158,16 +280,14 @@
 - 包装类参与算术会自动拆箱，依赖 SQL / 上游保证非空时，必须在类 Javadoc 里写明"非空契约"
 - 其他语言：Python 注意 `None` 与 `0` 的区别，JS 无 int/包装类之分，规则落在"**可空性必须显式表达**"
 
-### 17. 循环与性能：声明提到循环外，但别指望它省内存
+### 17. 循环与性能：变量一律提到循环外
 
-> **适用边界（2026-11 修订）**：只对**需要多轮复用或累计**的对象提前声明——`StringBuilder`、`Pattern`、`DateTimeFormatter`、跨轮累加值、结果集。
-> 单轮内算一次的局部变量**就地声明**：提到循环外会在方法头堆出一片空声明（`String op; JSONObject obj;`），读的人要往下找才知道它是什么，比「每轮 new」更难读。
-> 能表达成集合处理时优先用 `stream / 列表推导`（`filter` 替代 `continue`、`map` 替代赋值、`collect` 替代 `add`），此时根本不存在这个问题。
+> **团队约定（2026-11 修订）**：循环体里用到的变量**在循环外声明、循环内只赋值**，单轮只算一次的局部变量也一样。
+> 这是可读性约定，不是性能优化：方法开头集中声明，一眼看清这个循环用了哪些变量；局部变量本来就在同一栈槽复用，提前声明不会减少对象分配。
+> 例外：`for (Xxx item : list)` 的迭代变量提不出去；能表达成集合处理时优先用 `stream / 列表推导`（`filter` 替代 `continue`、`map` 替代赋值、`collect` 替代 `add`）。
 
-- **团队约定**：循环体用到的变量**在循环外声明、循环内只赋值**（类型仍按第 16 条的三问判断）
-  - 硬约束：**每轮必须先赋值再使用**；某一轮分支跳过赋值，就会带上上一轮的残留值（这是提前声明唯一真实的风险）
-  - `for (Xxx item : list)` 的迭代变量受语法限制提不出去，不用管
-  - 提前声明**不会减少对象分配**（局部变量本来就在同一栈槽里复用），它的价值是"一处集中声明、一眼看清这个方法用了哪些变量"，属于**可读性约定，不是性能优化**
+- **硬约束**：每轮必须先赋值再使用；某一轮分支跳过赋值，就会带上上一轮的残留值（这是提前声明唯一真实的风险）
+- 需要跨轮复用的对象同样在循环外，且不得每轮 `new`：`StringBuilder`、`Pattern`、`DateTimeFormatter`、复用前要 `clear()` 的 `List`/`Map`、跨迭代累计值
 - **循环内真正贵的是**：字符串 `+` 拼接、`new SimpleDateFormat`（还线程不安全）、`Pattern.compile`、`String.format`、未预估容量的 `ArrayList/HashMap`、**枚举 `values()`（每次调用都克隆一份数组）**，以及最致命的**循环里查库/调 RPC（N+1）**
   - 这类对象必须提到循环外复用：`StringBuilder`、`Pattern`、`DateTimeFormatter`、复用前要 `clear()` 的 `List`/`Map`、跨迭代累计值
 - 优化顺序固定为：**SQL 与索引 → 减少往返次数 → 裁掉不用的列和行 → 最后才是循环内细节**

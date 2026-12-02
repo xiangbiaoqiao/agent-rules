@@ -76,3 +76,30 @@ SQL: EXECUTIVENAME IS NOT NULL AND EXECUTIVENAME <> ? ORDER BY jobName ASC
 - `selectSql` 返回 `List<Map<String, Object>>`，字段名靠字符串、无编译期检查（违背第 4 节）。**只用于一次性、结构简单的查询**；要稳定复用或有动态条件的多表查询，走 Dao + XML 返回 VO。
 - 集合返回值永远不要 null：`CollUtil.emptyIfNull(x)`（等价于 `Optional.ofNullable(x).orElse(emptyList())`，更短）
 
+---
+
+**改字段精度：只跑 SQL 不算改完（2026-11-26 补）**
+
+JE 平台会按**元数据**（表字段定义）重建物理表。只在库里 `ALTER COLUMN ... numeric(20,6)`、不改元数据里的精度，平台一同步就把列**打回原精度**。
+
+实际踩过：把 `AICREDITPRICE_MCXHJF` 改到 6 位，接着加了几个新字段，它自己变回 `numeric(20,2)`——加字段时平台按元数据重建了整表。
+
+所以改精度是两步，缺一不可：
+
+1. 在 JE 表字段管理里把精度改成目标值（元数据是真源）
+2. 再对物理列跑 `ALTER COLUMN`（元数据同步未必立刻落到物理表）
+
+**改完必须回查，别信"我改过了"**：
+
+```sql
+SELECT t.name AS 表名, c.name AS 列名, ty.name AS 类型, c.precision, c.scale
+FROM sys.columns c
+JOIN sys.tables t ON t.object_id = c.object_id
+JOIN sys.types ty ON ty.user_type_id = c.user_type_id
+WHERE t.name = 'AICREDITPRICE' AND c.name IN ('AICREDITPRICE_MCXHJF', 'AICREDITPRICE_SRJ');
+```
+
+标准：`numeric / 20 / 6` 全对。有偏差就重跑第 2 步，并回头确认第 1 步真的保存了。
+
+同理，**加字段也别只加 SQL**——元数据里没有该字段，下次同步可能把列丢掉或类型重置。
+
